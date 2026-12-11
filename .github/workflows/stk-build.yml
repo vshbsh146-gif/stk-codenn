@@ -48,16 +48,19 @@ jobs:
           SDK=/usr/local/lib/android/sdk
           yes | $SDK/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
           $SDK/cmdline-tools/latest/bin/sdkmanager "ndk;$STK_NDK_VERSION" "platforms;android-35"
+          ls $SDK/ndk
           echo "SDK_PATH=$SDK" >> $GITHUB_ENV
-          echo "NDK_PATH=$SDK/ndk/$STK_NDK_VERSION" >> $GITHUB_ENV
+          echo "NDK_PATH=$SDK/ndk" >> $GITHUB_ENV
 
       - name: Build
         working-directory: stk-code/android
         run: |
           ln -sfn "$SDK_PATH" android-sdk
           ln -sfn "$NDK_PATH" android-ndk
+          ls -la android-sdk/ android-ndk/ | head -n 30
           mkdir -p ~/.gradle
           echo "org.gradle.jvmargs=-XX:MaxHeapSize=2048m -Xmx2048m" >> ~/.gradle/gradle.properties
+          : > "$GITHUB_WORKSPACE/status.txt"
           set +e
           ./generate_assets.sh > "$GITHUB_WORKSPACE/gen.log" 2>&1
           echo "generate_assets exit=$?" >> "$GITHUB_WORKSPACE/status.txt"
@@ -68,22 +71,37 @@ jobs:
           exit 0
 
       - name: Collect APK
+        if: always()
         run: |
           mkdir -p apk-out
-          find "$GITHUB_WORKSPACE" -name "*.apk" -not -path "*/apk-out/*" -exec cp -v {} apk-out/ \;
+          find "$GITHUB_WORKSPACE" -name "*.apk" -not -path "*/apk-out/*" -exec cp -v {} apk-out/ \; || true
+          cp -f gen.log deps.log make.log status.txt apk-out/ 2>/dev/null || true
           echo "=== STATUS ==="
-          cat status.txt
+          cat status.txt || true
           echo "=== APK ==="
           ls -lh apk-out
           echo "=== make.log (last 30) ==="
-          tail -n 30 make.log
+          tail -n 30 make.log || true
           echo "=== deps.log (last 10) ==="
-          tail -n 10 deps.log
+          tail -n 10 deps.log || true
+          echo "=== gen.log (last 10) ==="
+          tail -n 10 gen.log || true
 
       - name: Upload APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: stk-apk
           path: apk-out/
           if-no-files-found: warn
+
+      - name: Check result
+        if: always()
+        run: |
+          if ls apk-out/*.apk >/dev/null 2>&1; then
+            echo "APK बन गई"
+          else
+            echo "APK नहीं बनी, ऊपर के logs देखें"
+            exit 1
+          fi
           
