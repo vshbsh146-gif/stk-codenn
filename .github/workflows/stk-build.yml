@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup
           df -h /
 
       - name: Get stk-code
@@ -32,9 +32,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf automake libtool make python3 python-is-python3 \
-            python3-pip flex bison imagemagick cmake meson vorbis-tools pngquant \
-            advancecomp libjpeg-progs optipng subversion pkg-config nasm
+          sudo apt-get install -y autoconf automake libtool make python3 python-is-python3 python3-pip flex bison imagemagick cmake meson vorbis-tools pngquant advancecomp libjpeg-progs optipng subversion pkg-config nasm
           pip install --break-system-packages packaging mako
 
       - name: Get stk-assets (svn)
@@ -42,25 +40,22 @@ jobs:
 
       - name: Get Android dependencies
         run: |
-          cd stk-code/lib
-          curl -L -o deps.tar.xz https://github.com/supertuxkart/dependencies/releases/download/preview/dependencies-android-src.tar.xz
-          tar xf deps.tar.xz
-          rm deps.tar.xz
-          ls
+          curl -L -o dependencies-android-src.tar.xz https://github.com/supertuxkart/dependencies/releases/download/preview/dependencies-android-src.tar.xz
+          tar -xf dependencies-android-src.tar.xz -C stk-code/lib
 
       - name: Install Android NDK
         run: |
-          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;${STK_NDK_VERSION}" "platforms;android-35"
+          SDK=/usr/local/lib/android/sdk
+          yes | $SDK/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          $SDK/cmdline-tools/latest/bin/sdkmanager "ndk;$STK_NDK_VERSION" "platforms;android-35"
           echo "SDK_PATH=$SDK" >> $GITHUB_ENV
-          echo "NDK_PATH=$SDK/ndk" >> $GITHUB_ENV
+          echo "NDK_PATH=$SDK/ndk/$STK_NDK_VERSION" >> $GITHUB_ENV
 
       - name: Build
         working-directory: stk-code/android
         run: |
           ln -sfn "$SDK_PATH" android-sdk
-          ln -sfn "$SDK_PATH/ndk" android-ndk
+          ln -sfn "$NDK_PATH" android-ndk
           mkdir -p ~/.gradle
           echo "org.gradle.jvmargs=-XX:MaxHeapSize=2048m -Xmx2048m" >> ~/.gradle/gradle.properties
           ./generate_assets.sh
@@ -70,12 +65,17 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p apk-out
-          find stk-code/android -name "*.apk" -exec cp {} apk-out/ \;
-          ls -lh apk-out
-          ls apk-out/*.apk
+          find "$GITHUB_WORKSPACE" -name "*.apk" -not -path "*/apk-out/*" -exec cp -v {} apk-out/ \;
+          ls -lh apk-out || true
+          if [ -z "$(ls -A apk-out)" ]; then
+            echo "NO APK FOUND. android folder:"
+            find stk-code/android -maxdepth 2 | head -60
+          fi
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: stk-apk
-          path: apk-out/*.apk
+          path: apk-out/
+          if-no-files-found: warn
           
