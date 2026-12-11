@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 11
+          java-version: 17
 
       - name: Install tools
         run: |
@@ -44,6 +44,7 @@ jobs:
           SDK=/usr/local/lib/android/sdk
           yes | $SDK/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
           $SDK/cmdline-tools/latest/bin/sdkmanager "ndk;25.2.9519653" "platforms;android-33" "build-tools;33.0.2"
+          ls $SDK/ndk
           echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$SDK/ndk/25.2.9519653" >> $GITHUB_ENV
@@ -62,7 +63,7 @@ jobs:
         if: always()
         run: |
           mkdir -p apk-out
-          find "$GITHUB_WORKSPACE/cg" -name "*.apk" -exec cp -v {} apk-out/ \; || true
+          find "$GITHUB_WORKSPACE/cg" -type f -name "*.apk" -exec cp -v {} apk-out/ \; || true
           cp -f make.log status.txt apk-out/ 2>/dev/null || true
           echo "=== STATUS ==="
           cat status.txt || true
