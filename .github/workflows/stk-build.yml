@@ -27,17 +27,20 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y git make zip unzip curl python3 libtool autoconf automake pkg-config
+          sudo apt-get install -y git make zip unzip curl python3 libtool autoconf automake pkg-config imagemagick
 
       - name: Get teeworlds submodule
         working-directory: cg
         run: |
           ls project/jni/application | grep -i teeworlds || true
           cat .gitmodules | grep -i -A2 teeworlds || true
+          sed -i 's#git://github.com/#https://github.com/#g' .gitmodules
+          git submodule sync
           P=$(git config -f .gitmodules --get-regexp 'submodule\..*\.path' | grep -i 'application/teeworlds/' | awk '{print $2}')
           echo "SUBMODULE: $P"
           for p in $P; do git submodule update --init --depth 1 -- "$p" || true; done
           ls project/jni/application/teeworlds/ || true
+          ls project/jni/application/teeworlds/src || true
 
       - name: Install NDK
         run: |
@@ -49,6 +52,15 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$SDK/ndk/25.2.9519653" >> $GITHUB_ENV
           echo "$SDK/ndk/25.2.9519653" >> $GITHUB_PATH
+
+      - name: Prepare folders
+        working-directory: cg
+        run: |
+          mkdir -p project/jni/application/teeworlds/src/src/game/generated
+          echo "=== game folder ==="
+          ls project/jni/application/teeworlds/src/src/game | head -n 40 || true
+          echo "=== localization files ==="
+          find project/jni/application/teeworlds -iname "localization*" | head -n 10 || true
 
       - name: Build
         working-directory: cg
@@ -69,8 +81,10 @@ jobs:
           cat status.txt || true
           echo "=== APK ==="
           ls -lh apk-out
-          echo "=== make.log (last 40) ==="
-          tail -n 40 make.log || true
+          echo "=== ERRORS ==="
+          grep -n -i "error" make.log | head -n 15 || true
+          echo "=== make.log (last 25) ==="
+          tail -n 25 make.log || true
 
       - name: Upload APK
         if: always()
