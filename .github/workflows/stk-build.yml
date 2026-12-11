@@ -1,4 +1,4 @@
-name: Build SuperTuxKart Android
+name: Build Teeworlds 0.6.4 Android
 
 on:
   workflow_dispatch:
@@ -6,92 +6,76 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
-    env:
-      COMPILE_ARCH: aarch64
-      BUILD_TYPE: debug
-      PROJECT_VERSION: git
-      STK_NDK_VERSION: 28.1.13356709
+    timeout-minutes: 180
     steps:
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup
           df -h /
 
-      - name: Get stk-code
+      - name: Get commandergenius
         uses: actions/checkout@v4
         with:
-          repository: supertuxkart/stk-code
-          path: stk-code
+          repository: pelya/commandergenius
+          path: cg
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 11
 
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf automake libtool make python3 python-is-python3 python3-pip flex bison imagemagick cmake meson vorbis-tools pngquant advancecomp libjpeg-progs optipng subversion pkg-config nasm
-          pip install --break-system-packages packaging mako
+          sudo apt-get install -y git make zip unzip curl python3 libtool autoconf automake pkg-config
 
-      - name: Get stk-assets (svn)
-        run: svn co https://svn.code.sf.net/p/supertuxkart/code/stk-assets stk-assets
-
-      - name: Get Android dependencies
+      - name: Get teeworlds submodule
+        working-directory: cg
         run: |
-          curl -L -o dependencies-android-src.tar.xz https://github.com/supertuxkart/dependencies/releases/download/preview/dependencies-android-src.tar.xz
-          tar -xf dependencies-android-src.tar.xz -C stk-code/lib
+          ls project/jni/application | grep -i teeworlds || true
+          cat .gitmodules | grep -i -A2 teeworlds || true
+          P=$(git config -f .gitmodules --get-regexp 'submodule\..*\.path' | grep -i 'application/teeworlds/' | awk '{print $2}')
+          echo "SUBMODULE: $P"
+          for p in $P; do git submodule update --init --depth 1 -- "$p" || true; done
+          ls project/jni/application/teeworlds/ || true
 
-      - name: Install Android NDK
+      - name: Install NDK
         run: |
           SDK=/usr/local/lib/android/sdk
           yes | $SDK/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
-          $SDK/cmdline-tools/latest/bin/sdkmanager "ndk;$STK_NDK_VERSION" "platforms;android-35"
-          ls $SDK/ndk
-          echo "SDK_PATH=$SDK" >> $GITHUB_ENV
-          echo "NDK_PATH=$SDK/ndk" >> $GITHUB_ENV
+          $SDK/cmdline-tools/latest/bin/sdkmanager "ndk;25.2.9519653" "platforms;android-33" "build-tools;33.0.2"
+          echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$SDK/ndk/25.2.9519653" >> $GITHUB_ENV
+          echo "$SDK/ndk/25.2.9519653" >> $GITHUB_PATH
 
       - name: Build
-        working-directory: stk-code/android
+        working-directory: cg
         run: |
-          ln -sfn "$SDK_PATH" android-sdk
-          ln -sfn "$NDK_PATH" android-ndk
-          ls -la android-sdk/ android-ndk/ | head -n 30
-          mkdir -p ~/.gradle
-          echo "org.gradle.jvmargs=-XX:MaxHeapSize=2048m -Xmx2048m" >> ~/.gradle/gradle.properties
           : > "$GITHUB_WORKSPACE/status.txt"
           set +e
-          ./generate_assets.sh > "$GITHUB_WORKSPACE/gen.log" 2>&1
-          echo "generate_assets exit=$?" >> "$GITHUB_WORKSPACE/status.txt"
-          ./make_deps.sh > "$GITHUB_WORKSPACE/deps.log" 2>&1
-          echo "make_deps exit=$?" >> "$GITHUB_WORKSPACE/status.txt"
-          ./make.sh -j$(nproc) > "$GITHUB_WORKSPACE/make.log" 2>&1
-          echo "make exit=$?" >> "$GITHUB_WORKSPACE/status.txt"
+          ./build.sh teeworlds > "$GITHUB_WORKSPACE/make.log" 2>&1 < /dev/null
+          echo "build exit=$?" >> "$GITHUB_WORKSPACE/status.txt"
           exit 0
 
       - name: Collect APK
         if: always()
         run: |
           mkdir -p apk-out
-          find "$GITHUB_WORKSPACE" -name "*.apk" -not -path "*/apk-out/*" -exec cp -v {} apk-out/ \; || true
-          cp -f gen.log deps.log make.log status.txt apk-out/ 2>/dev/null || true
+          find "$GITHUB_WORKSPACE/cg" -name "*.apk" -exec cp -v {} apk-out/ \; || true
+          cp -f make.log status.txt apk-out/ 2>/dev/null || true
           echo "=== STATUS ==="
           cat status.txt || true
           echo "=== APK ==="
           ls -lh apk-out
-          echo "=== make.log (last 30) ==="
-          tail -n 30 make.log || true
-          echo "=== deps.log (last 10) ==="
-          tail -n 10 deps.log || true
-          echo "=== gen.log (last 10) ==="
-          tail -n 10 gen.log || true
+          echo "=== make.log (last 40) ==="
+          tail -n 40 make.log || true
 
       - name: Upload APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stk-apk
+          name: teeworlds-apk
           path: apk-out/
           if-no-files-found: warn
 
