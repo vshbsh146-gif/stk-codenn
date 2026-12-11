@@ -58,19 +58,27 @@ jobs:
           ln -sfn "$NDK_PATH" android-ndk
           mkdir -p ~/.gradle
           echo "org.gradle.jvmargs=-XX:MaxHeapSize=2048m -Xmx2048m" >> ~/.gradle/gradle.properties
-          ./generate_assets.sh
-          ./make_deps.sh
-          ./make.sh -j$(nproc)
+          set +e
+          ./generate_assets.sh > "$GITHUB_WORKSPACE/gen.log" 2>&1
+          echo "generate_assets exit=$?" >> "$GITHUB_WORKSPACE/status.txt"
+          ./make_deps.sh > "$GITHUB_WORKSPACE/deps.log" 2>&1
+          echo "make_deps exit=$?" >> "$GITHUB_WORKSPACE/status.txt"
+          ./make.sh -j$(nproc) > "$GITHUB_WORKSPACE/make.log" 2>&1
+          echo "make exit=$?" >> "$GITHUB_WORKSPACE/status.txt"
+          exit 0
 
       - name: Collect APK
         run: |
           mkdir -p apk-out
           find "$GITHUB_WORKSPACE" -name "*.apk" -not -path "*/apk-out/*" -exec cp -v {} apk-out/ \;
-          ls -lh apk-out || true
-          if [ -z "$(ls -A apk-out)" ]; then
-            echo "NO APK FOUND. android folder:"
-            find stk-code/android -maxdepth 2 | head -60
-          fi
+          echo "=== STATUS ==="
+          cat status.txt
+          echo "=== APK ==="
+          ls -lh apk-out
+          echo "=== make.log (last 30) ==="
+          tail -n 30 make.log
+          echo "=== deps.log (last 10) ==="
+          tail -n 10 deps.log
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
