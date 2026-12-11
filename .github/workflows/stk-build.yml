@@ -1,0 +1,81 @@
+name: Build SuperTuxKart Android
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      COMPILE_ARCH: aarch64
+      BUILD_TYPE: debug
+      PROJECT_VERSION: git
+      STK_NDK_VERSION: 28.1.13356709
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules
+          df -h /
+
+      - name: Get stk-code
+        uses: actions/checkout@v4
+        with:
+          repository: supertuxkart/stk-code
+          path: stk-code
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool make python3 python-is-python3 \
+            python3-pip flex bison imagemagick cmake meson vorbis-tools pngquant \
+            advancecomp libjpeg-progs optipng subversion pkg-config nasm
+          pip install --break-system-packages packaging mako
+
+      - name: Get stk-assets (svn)
+        run: svn co https://svn.code.sf.net/p/supertuxkart/code/stk-assets stk-assets
+
+      - name: Get Android dependencies
+        run: |
+          cd stk-code/lib
+          curl -L -o deps.tar.xz https://github.com/supertuxkart/dependencies/releases/download/preview/dependencies-android-src.tar.xz
+          tar xf deps.tar.xz
+          rm deps.tar.xz
+          ls
+
+      - name: Install Android NDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;${STK_NDK_VERSION}" "platforms;android-35"
+          echo "SDK_PATH=$SDK" >> $GITHUB_ENV
+          echo "NDK_PATH=$SDK/ndk" >> $GITHUB_ENV
+
+      - name: Build
+        working-directory: stk-code/android
+        run: |
+          ln -sfn "$SDK_PATH" android-sdk
+          ln -sfn "$SDK_PATH/ndk" android-ndk
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-XX:MaxHeapSize=2048m -Xmx2048m" >> ~/.gradle/gradle.properties
+          ./generate_assets.sh
+          ./make_deps.sh
+          ./make.sh -j$(nproc)
+
+      - name: Collect APK
+        run: |
+          mkdir -p apk-out
+          find stk-code/android -name "*.apk" -exec cp {} apk-out/ \;
+          ls -lh apk-out
+          ls apk-out/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stk-apk
+          path: apk-out/*.apk
+          
