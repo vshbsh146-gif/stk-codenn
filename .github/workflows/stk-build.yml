@@ -6,85 +6,111 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 120
     steps:
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
           df -h /
 
-      - name: Get commandergenius
+      - name: Checkout commandergenius
         uses: actions/checkout@v4
         with:
           repository: pelya/commandergenius
           path: cg
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
       - name: Install tools
         run: |
           sudo apt-get update
           sudo apt-get install -y git make zip unzip curl python3 libtool autoconf automake pkg-config imagemagick
 
-      - name: Get teeworlds submodule
-        working-directory: cg
+      - name: Fetch teeworlds submodule
         run: |
-          ls project/jni/application | grep -i teeworlds || true
-          cat .gitmodules | grep -i -A2 teeworlds || true
-          sed -i 's#git://github.com/#https://github.com/#g' .gitmodules
+          cd cg
+          sed -i 's#git://#https://#g' .gitmodules
           git submodule sync
-          P=$(git config -f .gitmodules --get-regexp 'submodule\..*\.path' | grep -i 'application/teeworlds/' | awk '{print $2}')
-          echo "SUBMODULE: $P"
-          for p in $P; do git submodule update --init --depth 1 -- "$p" || true; done
-          ls project/jni/application/teeworlds/ || true
-          ls project/jni/application/teeworlds/src || true
+          echo "--- teeworlds submodules in .gitmodules ---"
+          git config -f .gitmodules --get-regexp 'submodule\..*\.path' | grep -i teeworlds || true
+          for p in $(git config -f .gitmodules --get-regexp 'submodule\..*\.path' | awk '{print $2}' | grep -i teeworlds | grep -v '0\.7'); do
+            echo "Fetching $p"
+            git submodule update --init --recursive "$p"
+          done
 
-      - name: Install NDK
+      - name: Install NDK and SDK
         run: |
-          SDK=/usr/local/lib/android/sdk
-          yes | $SDK/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
-          $SDK/cmdline-tools/latest/bin/sdkmanager "ndk;25.2.9519653" "platforms;android-33" "build-tools;33.0.2"
-          ls $SDK/ndk
-          echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
-          echo "ANDROID_NDK_HOME=$SDK/ndk/25.2.9519653" >> $GITHUB_ENV
-          echo "$SDK/ndk/25.2.9519653" >> $GITHUB_PATH
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          yes | $SDKM --licenses > /dev/null || true
+          $SDKM "ndk;25.2.9519653" "platforms;android-33" "build-tools;33.0.2"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/25.2.9519653" >> $GITHUB_ENV
+          echo "$ANDROID_HOME/ndk/25.2.9519653" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/build-tools/33.0.2" >> $GITHUB_PATH
 
-      - name: Prepare folders
-        working-directory: cg
+      - name: Prepare folders and diagnose
         run: |
-          mkdir -p project/jni/application/teeworlds/src/src/game/generated
-          echo "=== game folder ==="
-          ls project/jni/application/teeworlds/src/src/game | head -n 40 || true
-          echo "=== localization files ==="
-          find project/jni/application/teeworlds -iname "localization*" | head -n 10 || true
+          cd cg/project/jni/application
+          {
+            echo "=== application dir ==="; ls -la
+            echo "=== teeworlds dir ==="; ls -la teeworlds
+            echo "=== teeworlds/src (first 30) ==="; ls -la teeworlds/src | head -30
+            echo "=== localization files anywhere under teeworlds ==="; find teeworlds -iname 'localization*' | head -20
+            echo "=== game dirs ==="; find teeworlds -maxdepth 4 -type d -name game | head
+            echo "=== submodule git info ==="; git -C teeworlds/src log -1 --oneline 2>&1 | head -3
+            echo "=== AndroidPreBuild.sh ==="; cat teeworlds/AndroidPreBuild.sh 2>&1
+          } > ../../../../diag.txt 2>&1 || true
+
+          # folders for generated files (both possible locations)
+          mkdir -p teeworlds/src/src/game/generated
+          mkdir -p teeworlds/src/game/generated
+
+          # make AndroidPreBuild.sh create the folder itself, right before first use
+          F=teeworlds/AndroidPreBuild.sh
+          if [ -f "$F" ]; then
+            n=$(grep -n 'generated/protocol.cpp' "$F" | head -1 | cut -d: -f1)
+            if [ -n "$n" ]; then
+              sed -i "${n}i mkdir -p src/game/generated" "$F"
+              echo "Patched $F at line $n"
+            else
+              echo "WARNING: protocol.cpp line not found in $F"
+            fi
+          else
+            echo "WARNING: $F not found"
+          fi
+          cat ../../../../diag.txt
 
       - name: Build
-        working-directory: cg
         run: |
-          : > "$GITHUB_WORKSPACE/status.txt"
           set +e
-          ./build.sh teeworlds > "$GITHUB_WORKSPACE/make.log" 2>&1 < /dev/null
-          echo "build exit=$?" >> "$GITHUB_WORKSPACE/status.txt"
+          cd cg
+          ./build.sh teeworlds > make.log 2>&1
+          echo $? > status.txt
           exit 0
 
       - name: Collect APK
         if: always()
         run: |
           mkdir -p apk-out
-          find "$GITHUB_WORKSPACE/cg" -type f -name "*.apk" -exec cp -v {} apk-out/ \; || true
-          cp -f make.log status.txt apk-out/ 2>/dev/null || true
+          find cg -name '*.apk' -exec cp {} apk-out/ \; || true
+          cp cg/status.txt apk-out/ 2>/dev/null || true
+          cp diag.txt apk-out/ 2>/dev/null || true
+          gzip -c cg/make.log > apk-out/make.log.gz 2>/dev/null || true
           echo "=== STATUS ==="
-          cat status.txt || true
+          cat cg/status.txt 2>/dev/null || echo "no status"
           echo "=== APK ==="
-          ls -lh apk-out
+          ls -la apk-out
           echo "=== ERRORS ==="
-          grep -n -i "error" make.log | head -n 15 || true
-          echo "=== make.log (last 25) ==="
-          tail -n 25 make.log || true
+          grep -n -E 'error:|Error [0-9]|No such file|nonexistent|cannot create|FAILED' cg/make.log | head -40 || true
+          echo "=== make.log last 25 ==="
+          tail -n 25 cg/make.log || true
 
       - name: Upload APK
         if: always()
@@ -97,10 +123,10 @@ jobs:
       - name: Check result
         if: always()
         run: |
-          if ls apk-out/*.apk >/dev/null 2>&1; then
-            echo "APK बन गई"
+          if ls apk-out/*.apk > /dev/null 2>&1; then
+            echo "APK mila"
           else
-            echo "APK नहीं बनी, ऊपर के logs देखें"
+            echo "APK nahi bana"
             exit 1
           fi
           
