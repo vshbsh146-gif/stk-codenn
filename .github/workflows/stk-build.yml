@@ -31,16 +31,20 @@ jobs:
           sudo apt-get install -y git make zip unzip curl python3 libtool autoconf automake pkg-config imagemagick
 
       - name: Fetch teeworlds submodule
+        timeout-minutes: 10
         run: |
+          # git:// protocol is dead on GitHub: rewrite every git:// URL to https://
+          git config --global url."https://github.com/".insteadOf "git://github.com/"
+          git config --global protocol.version 2
           cd cg
           sed -i 's#git://#https://#g' .gitmodules
           git submodule sync
-          echo "--- teeworlds submodules in .gitmodules ---"
-          git config -f .gitmodules --get-regexp 'submodule\..*\.path' | grep -i teeworlds || true
-          for p in $(git config -f .gitmodules --get-regexp 'submodule\..*\.path' | awk '{print $2}' | grep -i teeworlds | grep -v '0\.7'); do
-            echo "Fetching $p"
-            git submodule update --init --recursive "$p"
-          done
+          P=project/jni/application/teeworlds/src
+          git submodule update --init --recursive --depth 1 "$P" || git submodule update --init --recursive "$P"
+          echo "=== submodule status ==="
+          git submodule status --recursive "$P"
+          echo "=== localization files ==="
+          find "$P" -iname 'localization*' | head
 
       - name: Install NDK and SDK
         run: |
@@ -64,15 +68,12 @@ jobs:
             echo "=== teeworlds/src (first 30) ==="; ls -la teeworlds/src | head -30
             echo "=== localization files anywhere under teeworlds ==="; find teeworlds -iname 'localization*' | head -20
             echo "=== game dirs ==="; find teeworlds -maxdepth 4 -type d -name game | head
-            echo "=== submodule git info ==="; git -C teeworlds/src log -1 --oneline 2>&1 | head -3
             echo "=== AndroidPreBuild.sh ==="; cat teeworlds/AndroidPreBuild.sh 2>&1
-          } > ../../../../diag.txt 2>&1 || true
+          } > "$GITHUB_WORKSPACE/diag.txt" 2>&1 || true
 
-          # folders for generated files (both possible locations)
           mkdir -p teeworlds/src/src/game/generated
           mkdir -p teeworlds/src/game/generated
 
-          # make AndroidPreBuild.sh create the folder itself, right before first use
           F=teeworlds/AndroidPreBuild.sh
           if [ -f "$F" ]; then
             n=$(grep -n 'generated/protocol.cpp' "$F" | head -1 | cut -d: -f1)
@@ -85,7 +86,7 @@ jobs:
           else
             echo "WARNING: $F not found"
           fi
-          cat ../../../../diag.txt
+          cat "$GITHUB_WORKSPACE/diag.txt"
 
       - name: Build
         run: |
